@@ -1,0 +1,576 @@
+---
+title: "CFA and regression"
+author: 
+  - "Filip Majetić"
+  - "Miroslav Rajter"
+  - "Chiara Bassetti"
+output: 
+  html_notebook:
+    code_folding: hide
+    toc: true
+    toc_float: true
+    toc_collapsed: true
+    toc_depth: 3
+    number_sections: true
+    theme: lumen
+---
+
+# Packages
+```{r}
+library(tidyverse)
+library(lavaan)
+library(reflexR) #devtools::install_github("mrajter/reflexR")
+
+source("Function for variable labels and recoding.R")
+source("Function for CFA fit tables.R")
+source("HRA function.R")
+```
+
+# Load data
+
+the file baza.rds contains the dataset
+
+```{r}
+# st_status is student status
+baza <- readRDS("baza.rds")
+
+r.opts <- list()
+r.opts$lang <- "en"
+r.opts$d.p <- "."
+r.opts$lead.zero <- FALSE
+r.opts$p.type <- "<>"
+r.opts$tab.caption <- FALSE
+```
+
+# Variables
+
+## SELF-EMPLOYMENT UNCERTAINTY
+
+SELF-EMPLOYMENT UNCERTAINTY was defined with two main variables. Income unceirtanty and scheduling uncertainty.
+
+### Income unceirtanty
+
+#### PCA
+
+```{r}
+a=pca.flex(baza, 1~er_frag1a + er_frag1b + er_frag2a + er_frag2b + er_frag3b + er_frag3c + er_frag3d, n_factors=3, rotation="oblimin")$table
+a
+```
+
+#### CFA
+
+This variable was constructed as a higher order CFA using three lower level dimensions. The CFA was performed using ML estimation and the results were saved as variables using _predict_ function.
+
+```{r}
+baza=baza %>% mutate(er_frag3a_rev=er_frag3a*-1)
+baza=baza %>% mutate(er_frag3b_rev=er_frag3b*-1)
+baza=baza %>% mutate(er_frag3c_rev=er_frag3c*-1)
+baza=baza %>% mutate(er_frag3d_rev=er_frag3d*-1)
+
+er_mod <- "
+mer1=~ er_frag1a + er_frag1b
+mer2=~ er_frag2a + er_frag2b
+mer3=~ er_frag3a + er_frag3b + er_frag3c + er_frag3d
+
+mer=~ mer1 + mer2 + mer3
+
+"
+
+er_mod <- "
+mer1=~ er_frag1a + er_frag1b
+mer2=~ er_frag2a + er_frag2b
+mer3=~ er_frag3a_rev + er_frag3b_rev + er_frag3c_rev + er_frag3d_rev
+
+mer=~ mer1 + mer2 + mer3
+
+"
+er_mod <- "mer=~ er_frag1a + er_frag1b + er_frag2a + er_frag2b + er_frag3a_rev + er_frag3b_rev + er_frag3c_rev + er_frag3d_rev"
+
+er_mod <- "mer=~ er_frag1b + er_frag2a + er_frag2b + er_frag3a_rev + er_frag3b_rev + er_frag3c_rev + er_frag3d_rev"
+
+er_fit <- cfa(model = er_mod, data = baza)
+
+
+# add predicted values to data frame
+er_fit_df <- data.frame(predict(er_fit))
+er_fit_df$er1 <- var_to_labelled(er_fit_df$er1, label = "EF - Threat")
+er_fit_df$er2 <- var_to_labelled(er_fit_df$er2, label = "EF - Often")
+er_fit_df$er3 <- var_to_labelled(er_fit_df$er3, label = "EF - Extent")
+er_fit_df$er <- var_to_labelled(er_fit_df$er, label = "Income unceirtanty")
+baza <- baza %>% add_column(er_fit_df$er1, er_fit_df$er2, er_fit_df$er3, er_fit_df$er)
+
+baza <- baza %>% rename(er1 = `er_fit_df$er1`)
+baza <- baza %>% rename(er2 = `er_fit_df$er2`)
+baza <- baza %>% rename(er3 = `er_fit_df$er3`)
+baza <- baza %>% rename(er = `er_fit_df$er`)
+
+
+tbl_fit_measures(er_fit)
+semPlot::semPaths(er_fit, "std")
+aves_cr(er_fit)
+print("Reliabilities for higher order factor:")
+semTools::reliabilityL2(er_fit, "mer") 
+```
+
+
+## Scheduling uncertainty
+
+#### PCA
+
+```{r}
+pca.flex(baza, 1~sc_unc1b + sc_unc1c + sc_unc1d, n_factors=1, rotation="none")$table
+```
+
+
+```{r}
+sch_mod <- "
+sch=~ sc_unc1b + sc_unc1c + sc_unc1d
+#sc_unc1a ~~ sc_unc1b
+"
+sch_fit <- cfa(model = sch_mod, data = baza)
+
+
+# add predicted values to data frame
+sch_fit_df <- data.frame(predict(sch_fit))
+sch_fit_df$sch <- var_to_labelled(sch_fit_df$sch, label = "Scheduling uncertainty")
+
+baza <- baza %>% add_column(sch_fit_df$sch)
+
+baza <- baza %>% rename(sch = `sch_fit_df$sch`)
+
+tbl_fit_measures(sch_fit)
+semPlot::semPaths(sch_fit, "std")
+aves_cr(sch_fit)
+```
+
+
+## Self-employment effort
+
+### PCA
+
+```{r}
+a=pca.flex(baza, 1~ef_inv1a + ef_inv1b + ef_inv1c + ef_inv1d + ef_inv1e, n_factors=2, rotation="oblimin")$table
+a
+```
+
+
+This part consists of two measures. The first is the entrepreneurial spirit and the second is the unfair treatment
+
+### CFA
+
+#### Entrepreneurial spirit
+
+Since this is a two item measure the CFA was conducted by fixing an equality constraint on paths.
+
+```{r}
+effi1_mod <- "
+effi1 =~ a*ef_inv1a + a*ef_inv1b
+
+"
+effi1_fit <- cfa(model = effi1_mod, data = baza)
+
+
+# add predicted values to data frame
+effi1_fit_df <- data.frame(predict(effi1_fit))
+effi1_fit_df$effi1 <- var_to_labelled(effi1_fit_df$effi1, label = "Entrepreneurial spirit")
+
+baza <- baza %>% add_column(effi1_fit_df$effi1)
+
+baza <- baza %>% rename(effi1 = `effi1_fit_df$effi1`)
+
+tbl_fit_measures(effi1_fit)
+semPlot::semPaths(effi1_fit, "std")
+aves_cr(effi1_fit)
+```
+
+#### Unfair treatment
+
+```{r}
+effi2_mod <- "
+effi2 =~ ef_inv1c + ef_inv1d + ef_inv1e
+"
+effi2_fit <- cfa(model = effi2_mod, data = baza)
+
+
+# add predicted values to data frame
+effi2_fit_df <- data.frame(predict(effi2_fit))
+effi2_fit_df$effi2 <- var_to_labelled(effi2_fit_df$effi2, label = "Unfair treatment")
+
+baza <- baza %>% add_column(effi2_fit_df$effi2)
+
+baza <- baza %>% rename(effi2 = `effi2_fit_df$effi2`)
+
+
+tbl_fit_measures(effi2_fit)
+semPlot::semPaths(effi2_fit, "std")
+aves_cr(effi2_fit)
+```
+
+
+
+### Constant evaluation effort
+
+#### PCA
+
+```{r}
+a=pca.flex(baza, 1~const_eval1a + const_eval1b + const_eval1c, n_factors=1)$table
+a
+
+```
+
+#### CFA
+```{r}
+const_ev_mod <- "
+const_ev_eff =~ const_eval1a + const_eval1b + const_eval1c
+"
+const_ev_fit <- cfa(model = const_ev_mod, data = baza)
+
+
+
+ce_fit_df <- data.frame(predict(const_ev_fit))
+ce_fit_df$const_ev_eff <- var_to_labelled(ce_fit_df$const_ev_eff, label = "Constant evaluation effort")
+
+baza <- baza %>% add_column(ce_fit_df$const_ev_eff)
+
+baza <- baza %>% rename(const_ev_eff = `ce_fit_df$const_ev_eff`)
+
+tbl_fit_measures(const_ev_fit)
+semPlot::semPaths(const_ev_fit, "std")
+aves_cr(const_ev_fit)
+```
+
+
+## SELF-EMPLOYMENT SUPPORT
+
+### PCA
+
+```{r}
+a=pca.flex(baza, 1~soc_sup1 + soc_sup2 + soc_sup3 + soc_sup4 + soc_sup5, n_factors=2, rotation="oblimin")$table
+a
+```
+
+### CFA
+
+This consists of two variables
+
+#### CLOSEST PEOPLE
+
+Equality constraint due to two item measurement
+
+```{r}
+soc_sup1_mod <- "
+soc_sup_f1 =~ a*soc_sup1 + a*soc_sup2
+"
+soc_sup1_fit <- cfa(model = soc_sup1_mod, data = baza)
+
+
+
+
+
+soc_sup1_fit_df <- data.frame(predict(soc_sup1_fit))
+soc_sup1_fit_df$soc_sup_f1 <- var_to_labelled(soc_sup1_fit_df$soc_sup_f1, label = "Closest people")
+
+baza <- baza %>% add_column(soc_sup1_fit_df$soc_sup_f1)
+
+baza <- baza %>% rename(soc_sup_f1 = `soc_sup1_fit_df$soc_sup_f1`)
+
+
+
+
+tbl_fit_measures(soc_sup1_fit)
+semPlot::semPaths(soc_sup1_fit, "std")
+aves_cr(soc_sup1_fit)
+```
+
+#### OTHERS
+
+```{r}
+soc_sup2_mod <- "
+soc_sup_f2 =~ soc_sup3 + soc_sup4 + soc_sup5
+"
+soc_sup2_fit <- cfa(model = soc_sup2_mod, data = baza)
+
+
+soc_sup2_fit_df <- data.frame(predict(soc_sup2_fit))
+soc_sup2_fit_df$soc_sup_f2 <- var_to_labelled(soc_sup2_fit_df$soc_sup_f2, label = "Others")
+
+baza <- baza %>% add_column(soc_sup2_fit_df$soc_sup_f2)
+
+baza <- baza %>% rename(soc_sup_f2 = `soc_sup2_fit_df$soc_sup_f2`)
+
+tbl_fit_measures(soc_sup2_fit)
+semPlot::semPaths(soc_sup2_fit, "std")
+aves_cr(soc_sup2_fit)
+```
+
+
+## Health outcomes
+
+### PCA
+
+```{r}
+a=pca.flex(baza, 1~ho1a + ho1b + ho2a + ho2b + ho2c + ho2d + ho2e + ho2f + stress, n_factors=2, rotation="oblimin")$table
+a
+```
+
+### CFA
+
+#### General health
+
+```{r}
+
+baza=baza %>% mutate(ho2a_rev=ho2a*-1)
+ho1_mod <- "
+ho1_fac =~ ho1a + ho1b + ho2a_rev
+
+"
+ho1_fit <- cfa(model = ho1_mod, data = baza)
+
+
+
+ho1_fit_df <- data.frame(predict(ho1_fit))
+ho1_fit_df$ho1 <- var_to_labelled(ho1_fit_df$ho1, label = "General health")
+
+baza <- baza %>% add_column(ho1_fit_df$ho1)
+
+baza <- baza %>% rename(ho1 = `ho1_fit_df$ho1`)
+
+
+
+tbl_fit_measures(ho1_fit)
+semPlot::semPaths(ho1_fit, "std")
+aves_cr(ho1_fit)
+```
+
+
+### Specific strains
+
+Correlations of errors for ho2e and ho2f
+
+```{r}
+ho2_mod <- "
+ho2 =~ ho2b + ho2c + ho2d + ho2e + ho2f + stress
+ho2e ~~ ho2f
+
+"
+ho2_fit <- cfa(model = ho2_mod, data = baza)
+
+
+
+ho2_fit_df <- data.frame(predict(ho2_fit))
+ho2_fit_df$ho1 <- var_to_labelled(ho2_fit_df$ho2, label = "Specific strains")
+
+baza <- baza %>% add_column(ho2_fit_df$ho2)
+
+baza <- baza %>% rename(ho2 = `ho2_fit_df$ho2`)
+
+
+
+tbl_fit_measures(ho2_fit)
+semPlot::semPaths(ho2_fit, "std")
+aves_cr(ho2_fit)
+
+```
+
+
+
+
+# List of created variables
+
++ er - income unceirtanty
++ sch - scheduling uncertainty
++ effi1 - entrepreneurial spirit
++ effi2 - Unfair treatment
++ const_ev_eff - Constant evaluation
++ soc_sup_f1 - Closest people
++ soc_sup_f2 - Others
++ ho1 - General health
++ ho2 - Specific strains
+
+
+
+# SEM
+
+```{r}
+sem_mod='
+ho1 ~ er + sch + effi1 + effi2 + const_ev_eff + soc_sup_f1 + soc_sup_f2
+ho2 ~ er + sch + effi1 + effi2 + const_ev_eff + soc_sup_f1 + soc_sup_f2
+ho1 ~~ ho2
+'
+
+sem_fit=sem(model=sem_mod, data=baza)
+
+#parameters table
+q <- parameterestimates(sem_fit, standardized = TRUE)
+q <- q[1:15, ]
+q2 <- data.frame(matrix(nrow = 8, ncol = 0))
+q <- q %>% select(lhs, rhs, est, se, pvalue, std.all)
+
+q2 <- cbind(q2, q$rhs[8:15])
+Parameters <- unlist(lapply(q$est, function(x) {
+  star.pval.apa(x, pval = NA, has.zero = T, option = r.opts)
+}))
+s.e. <- unlist(lapply(q$se, function(x) {
+  star.pval.apa(x, pval = NA, has.zero = T, option = r.opts)
+}))
+Std.param. <- unlist(lapply(seq(1:15), function(x) {
+  star.pval.apa(q$std.all[x], pval = q$pvalue[x], has.zero = F, option = r.opts)
+}))
+
+
+q2 <- cbind(q2, Parameters[1:8])
+q2 <- cbind(q2, s.e.[1:8])
+q2 <- cbind(q2, Std.param.[1:8])
+
+q2 <- cbind(q2, Parameters[8:15])
+q2 <- cbind(q2, s.e.[8:15])
+q2 <- cbind(q2, Std.param.[8:15])
+
+q2[8, 2] <- q2[8, 5]
+q2[8, 3] <- q2[8, 6]
+q2[8, 4] <- q2[8, 7]
+
+q2[8, 5] <- NA
+q2[8, 6] <- NA
+q2[8, 7] <- NA
+
+
+q2$`q$rhs[8:15]` <- unlist(lapply(q2$`q$rhs[8:15]`, function(x) {check.labs(baza[[x]])$var_lab}))
+
+q2[8, 1] <- "Health strain"
+
+border <- officer::fp_border(width = 0.5)
+
+q_table <- flextable::flextable(q2) %>%
+  flextable::set_header_labels(
+    `q$rhs[8:15]` = "Variable",
+    `Parameters[1:8]` = "Estimate",
+    `s.e.[1:8]` = "s.e.",
+    `Std.param.[1:8]` = "Std. est.",
+    `q$rhs[8:15]` = "Variable",
+    `Parameters[8:15]` = "Estimate",
+    `s.e.[8:15]` = "s.e.",
+    `Std.param.[8:15]` = "Std. est."
+  ) %>%
+  flextable::add_header_row(
+    values = c(
+      "Variable",
+      "General health assessment",
+      "General health assessment",
+      "General health assessment",
+      "Health strain",
+      "Health strain",
+      "Health strain"
+    )
+  ) %>%
+  flextable::merge_at(i = 1, j = 5:7, part = "header") %>%
+  flextable::merge_at(i = 1, j = 2:4, part = "header") %>%
+  flextable::merge_at(i = 1:2, j = 1, part = "header") %>%
+  flextable::hline_top(border = border, part = "header") %>%
+  flextable::hline(i = 1, border = border, part = "header") %>%
+  flextable::hline(i = 2, border = border, part = "header") %>%
+  flextable::hline(i = 7, border = border, part = "body") %>%
+  flextable::hline_bottom(border = border, part = "body") %>%
+  flextable::vline(j = 4, border = border, part = "all") %>%
+  flextable::align(j = 2:7, align = "center", part = "all") %>%
+  flextable::align(i = 1, j = 1, align = "center", part = "header") %>%
+  flextable::autofit()
+
+
+
+tbl_fit_measures(sem_fit)
+semPlot::semPaths(sem_fit, "std")
+q_table
+
+```
+
+
+# categorization of moderator - No decent emp opportunities
+
+
+```{r}
+baza$moderator=unlist(lapply(baza$se_no_dec_opp, function(x) {
+  if (x<4) {return(0)}
+  if (x>4) {return(1)}
+  if (x==4) {return(NA)}
+}))
+
+
+baza<-baza %>% mutate(moderator2=case_when(moderator==0 ~ "No",moderator==1 ~ "Yes"))
+baza$moderator2<- var_to_labelled(baza$moderator2, label="SE because no decent emp opp")
+
+baza_mod=baza %>% filter(is.na(moderator)==FALSE)
+baza_mod$moderator2=as.factor(baza_mod$moderator2)
+
+sem_mod='
+ho1 ~ c(a11, a12)*er + c(b11, b12)*sch + c(c11,c12)*effi1 +
+      c(d11,d12)*effi2 + c(e11,e12)*const_ev_eff + 
+      c(f11,f12)*soc_sup_f1 + c(g11,g12)*soc_sup_f2
+      
+ho2 ~ c(a21, a22)*er + c(b21, b22)*sch + c(c21,c22)*effi1 +
+      c(d21,d22)*effi2 + c(e21,e22)*const_ev_eff + 
+      c(f21,f22)*soc_sup_f1 + c(g21,g22)*soc_sup_f2
+      
+ho1 ~~ c(r1,r2)*ho2
+
+diff.a11a12:= a11 - a12
+diff.b11b12:= b11 - b12
+diff.c11c12:= c11 - c12
+diff.d11d12:= d11 - d12
+diff.e11e12:= e11 - e12
+diff.f11f12:= f11 - f12
+diff.g11g12:= g11 - g12
+
+diff.a21a22:= a21 - a22
+diff.b21b22:= b21 - b22
+diff.c21c22:= c21 - c22
+diff.d21d22:= d21 - d22
+diff.e21e22:= e21 - e22
+diff.f21f22:= f21 - f22
+diff.g21g22:= g21 - g22
+
+diff.r1r2:= r1-r2
+
+'
+
+fit1=sem(model=sem_mod, data=baza_mod, group="moderator2")
+
+
+summary(fit1, fit.measures=T)
+```
+
+## now the results table
+
+# this ends with a table in clipboard
+
+```{r}
+# model je fit1
+
+tab_mod=parameterestimates(fit1, standardized = TRUE)
+#prva grupa
+tt11=data.frame(tab_mod[1:7,3], tab_mod[1:7,7], tab_mod[1:7,8], tab_mod[1:7,14], tab_mod[1:7,10])#zadnji stupac je p vrijednost
+tt12=data.frame(tab_mod[8:15,3], tab_mod[8:15,7], tab_mod[8:15,8], tab_mod[8:15,14], tab_mod[8:15,10]) #pazi da je u zanjem redu korelacija
+
+#druga grupa
+
+tt21=data.frame(tab_mod[55:61,3], tab_mod[55:61,7], tab_mod[55:61,8], tab_mod[55:61,14], tab_mod[55:61,10])#zadnji stupac
+
+tt22=data.frame(tab_mod[62:69,3], tab_mod[62:69,7], tab_mod[62:69,8], tab_mod[62:69,14], tab_mod[62:69,10])#zadnji stupac
+
+#razlike
+
+tt_diff1=data.frame(tab_mod[109:115,3], tab_mod[109:115,7], tab_mod[109:115,8], tab_mod[109:115,14], tab_mod[109:115,10])
+tt_diff2=data.frame(tab_mod[116:123,3], tab_mod[116:123,7], tab_mod[116:123,8], tab_mod[116:123,14], tab_mod[116:123,10])
+
+## names
+names(tt11)=c("Var", "est", "se", "std", "pval")
+names(tt12)=c("Var", "est", "se", "std", "pval")
+names(tt21)=c("Var1", "est1", "se1", "std1", "pval1")
+names(tt22)=c("Var1", "est1", "se1", "std1", "pval1")
+names(tt_diff1)=c("Var2", "est2", "se2", "std2", "pval2")
+names(tt_diff2)=c("Var2", "est2", "se2", "std2", "pval2")
+
+tab_diff=cbind(rbind(tt11,tt12), rbind(tt21,tt22)[,2:5], rbind(tt_diff1, tt_diff2)[,2:5])
+tab_diff[,2:13]=round(tab_diff[2:13],3)
+clipr::write_clip(tab_diff)
+```
